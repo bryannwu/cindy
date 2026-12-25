@@ -2431,6 +2431,11 @@ async function ensureRuntime(ownerId: string): Promise<void> {
         }
         assertHostIpcWritable();
       },
+      onNativeModelsChanged: () => {
+        const ownerStamp = getActiveDataOwnerPushStamp();
+        eventHub.publish({ type: 'plugin_push', channel: MAKER_PUSH.PROVIDER_CHANGED, payload: {}, ownerStamp });
+        tapWindowBroadcast(MAKER_PUSH.PROVIDER_CHANGED, {}, ownerStamp);
+      },
       onPiPackagesChanged: () => {
         if (isAppSessionBoundaryPending()) return;
         const stamp = getActiveDataOwnerPushStamp();
@@ -2479,7 +2484,7 @@ async function ensureRuntime(ownerId: string): Promise<void> {
       if (event.type === 'session:closed') ownerOrca.team.forgetSessionMemoryState(event.sessionId);
     });
     gitSnapshot = createHostGitSnapshot(agentGraph.maker);
-    agentAuth = createHostAgentAuth({ maker: agentGraph.maker, readApiKey: () => gateway?.credential ?? null,
+    agentAuth = createHostAgentAuth({ maker: agentGraph.maker, nativeModels: agentGraph.nativeModels, readApiKey: () => gateway?.credential ?? null,
       publish: (channel, payload) => eventHub.publish({ type: 'plugin_push', channel, payload }) });
     if (makerMemory.isEnabled()) await makerMemory.enable();
     runtime.agents = [...agentGraph.maker.listAvailableAgents()];
@@ -2670,6 +2675,7 @@ async function ensureRuntime(ownerId: string): Promise<void> {
   });
   if (!inputQueue.isHeldForDesktop()) await migrateAssembledBotResources(hostAssemblyContext).catch(reportSkillRecoveryError);
   runtime.state = 'ready';
+  agentGraph?.nativeModels.resume();
   resumeCompanionInvitations();
   hostLearn.recover();
   recoverNativeSkillUninstalls?.(getActiveDataOwnerPushStamp(), instanceId).catch(reportSkillRecoveryError);
@@ -2882,15 +2888,20 @@ const windowTerminalAssembly = assembleWindowTerminal({
   publish: event => eventHub.publish(event),
 });
 maintenanceLifecycle.setWindowTerminal(windowTerminalAssembly.windowTerminal.service);
-eventHub.subscribe((event: { type?: string }) => {
-  if (event.type !== 'auth_changed') return;
+function resumeProviderServices() {
   hostProviderUse?.resumed(false);
   hostPeerInbox?.noteChanged();
+  if (runtime.state === 'ready') agentGraph?.nativeModels.resume();
+}
+function refreshNativeProvider(id: unknown) {
+  if (runtime.state === 'ready' && (id === 'openai' || id === 'anthropic')) void agentGraph?.nativeModels.refresh(id);
+}
+eventHub.subscribe((event: { type?: string; channel?: string; payload?: { providerId?: unknown } }) => {
+  if (event.type === 'auth_changed') resumeProviderServices();
+  if (event.channel === MAKER_PUSH.PROVIDER_CHANGED) refreshNativeProvider(event.payload?.providerId);
 });
-profileWritableListeners.add(() => {
-  hostProviderUse?.resumed(false);
-  hostPeerInbox?.noteChanged();
-});
+onProviderDisableChange(refreshNativeProvider);
+profileWritableListeners.add(resumeProviderServices);
 const taskTags = createTaskTagService({
   captureDataOwnerBroadcastScope,
   isDataOwnerBroadcastScopeCurrent,
@@ -5283,6 +5294,7 @@ async function disposeOwnerRuntimeWithMaintenance(retireMaintenanceHolder: Maint
   unsubscribeCompanionAuth = undefined;
   stopCompanionRuntime();
   companionAssembly = null;
+  agentGraph?.nativeModels.close();
   hostProviderUse?.stop();
   hostProviderUse = null;
   hostPeerInbox?.dispose();

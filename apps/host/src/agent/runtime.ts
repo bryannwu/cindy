@@ -1,3 +1,4 @@
+import { createHostNativeModelDiscovery } from './native-model-discovery.js';
 import { reconcileOrcaRemoteWorkerBeforePublish } from '../../../desktop/src/main/maker-ipc/orcaSessionStartOptions.js';
 import { checkSshDispatch } from '../ssh/task-dispatch.js';
 import { applyProjectDirectoriesForTurn, prepareClaudeWorkerProjectDirectories } from '../../../desktop/src/main/projectDirectoryRuntime.js';
@@ -165,6 +166,7 @@ export interface HostAgentGraphOptions {
   appVersion?: string;
   reportGatewayKeyRejected?: (key: string) => void;
   readAuthRealm?: () => string | null;
+  onNativeModelsChanged?: () => void;
   onPiPackagesChanged?: () => void;
   assertWritable?: () => void;
   isProfileHeld?: () => boolean;
@@ -1178,7 +1180,20 @@ export function createHostAgentGraph(options: HostAgentGraphOptions) {
       }
     }
   };
-  return { getRipgrepBinaryPath: runtimeConfigs.getRipgrepBinaryPath, maker, agent, codex, pi, checkTurnProvider, gatewayRestart, deferredCodexRestart: codexDeferred.service, refreshNativeMemoryAfterHold,
+  const nativeModels = createHostNativeModelDiscovery({
+    maker,
+    auth: {
+      ...(codex && { openai: () => codexAuth.getState({ credentialMode: 'oauth-bearer' }) }),
+      ...(claudeAgent && { anthropic: () => claudeAuth.getState({ credentialMode: 'oauth-bearer' }) }),
+    },
+    current: () => owner === activeOwnerScopeKey() && !isAppSessionBoundaryPending() && !options.isProfileHeld?.(),
+    holdGeneration: () => options.profileHoldGeneration?.() ?? 0,
+    changed() {
+      refreshCatalogDerivedModels(maker, modelContext.getSelectableCatalog());
+      options.onNativeModelsChanged?.();
+    },
+  });
+  return { nativeModels, getRipgrepBinaryPath: runtimeConfigs.getRipgrepBinaryPath, maker, agent, codex, pi, checkTurnProvider, gatewayRestart, deferredCodexRestart: codexDeferred.service, refreshNativeMemoryAfterHold,
     applyCodexSpawnConfigChangeWithRestart: codexDeferred.applyCodexSpawnConfigChangeWithRestart,
     codexCustomProviderHostChange: codexDeferred.customProviderHostChange,
     refreshCodexMcpEnvironment: codexDeferred.refreshMcpEnvironment,
