@@ -76,6 +76,9 @@ jobs:
       - if: runner.os == 'Windows'
         run: rustup toolchain install stable --profile minimal
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @cindy/host typecheck
+      - working-directory: apps/host
+        run: node --import ./src/loaders/test-region.mjs --import tsx --import ./src/loaders/register-raw.mjs --test src/agent/native-model-discovery.test.ts src/agent/auth-service.test.mjs src/agent/provider-refresh-sources.test.ts
       - run: node scripts/ensure-agent-binaries.mjs --kinds=claude,codex,ripgrep,pi --platform=current
       - run: node node_modules/playwright-core/cli.js install --no-shell chromium
       - id: build
