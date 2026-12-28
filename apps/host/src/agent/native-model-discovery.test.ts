@@ -235,7 +235,7 @@ test('retries use 30 seconds, 2 minutes and 10 minutes, then stop after three re
 });
 
 test('logout, disable, close and owner change cancel pending retries', async t => {
-  const fail = async (kind: string, options: { onSupportedModels?: (rows: unknown[]) => void }) => {
+  const fail: Maker['refreshAgentLocalModels'] = async (kind, options) => {
     if (kind === 'codex') return false;
     options?.onSupportedModels?.([]);
     return true;
