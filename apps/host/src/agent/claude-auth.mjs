@@ -1,4 +1,4 @@
-import { readClaudeCliLoginStatusBySpawn } from '@cindy/maker-core/claude-cli-login-status';
+import { claudeLongLivedTokenFile, readClaudeCliLoginStatusBySpawn } from '@cindy/maker-core/claude-cli-login-status';
 import { publishClaudeCliLoginStatus } from '../../../desktop/src/main/maker-host/claude-native-cli-status.ts';
 import { hasClaudeNativeLogin } from '../../../desktop/src/main/maker-host/claude-native-auth.ts';
 import { LOCAL_PROFILE_DATA_OWNER_ID } from '../../../desktop/src/main/profile/profileRegistryModel.ts';
@@ -30,10 +30,12 @@ export function configureHostOwner(options) {
  * @returns {Promise<{cliLoggedIn: boolean, allowed: boolean, connected: boolean}>}
  */
 export async function readClaudeSubscriptionState(options) {
+  const oauthTokenFile = claudeLongLivedTokenFile(options.env.CLAUDE_CONFIG_DIR);
   const status = await readClaudeCliLoginStatusBySpawn({
     binary: options.binary,
     env: options.env,
     timeoutMs: options.timeoutMs ?? 20_000,
+    ...(oauthTokenFile ? { oauthTokenFile } : {}),
   }).catch(() => null);
   if (status) publishClaudeCliLoginStatus(status);
   const cliLoggedIn = status?.loggedIn === true;
