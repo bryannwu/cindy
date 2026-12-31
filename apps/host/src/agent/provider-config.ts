@@ -24,7 +24,7 @@ import { holdClaudeStatusProbe, holdRecipeSecrets } from './held-credentials.js'
 import { hostOutbound, resolveHostOutboundProxy } from '../outbound.mjs';
 import { createClaudeNativeCli } from '../../../desktop/src/main/maker-host/claude-native-cli.js';
 import { readClaudeCliLoginStatusBySpawn } from '@cindy/maker-core/claude-cli-login-status';
-import { setActiveCatalog, setCustomProviders, setCustomProviderConfigs, setSubscriptionPoolProviders, setLocalCatalogOverrides, getActiveCatalog, getActiveCatalogWithCodexModels, getActiveCatalogWithClaudeModels } from '../../../desktop/src/main/maker-host/active-catalog.js';
+import { setActiveCatalog, setCustomProviders, setCustomProviderConfigs, setSubscriptionPoolProviders, setLocalCatalogOverrides, getActiveCatalog, getActiveCustomProviderConfigs, getLocalCatalogOverridesSnapshot, getActiveCatalogWithCodexModels, getActiveCatalogWithClaudeModels } from '../../../desktop/src/main/maker-host/active-catalog.js';
 import { filterLegacyGptContextProfiles } from '../../../desktop/src/main/maker-host/legacy-context-profiles.js';
 import { projectSubscriptionPoolCatalog, publishSubscriptionPoolProviders } from '../../../desktop/src/main/maker-host/subscriptionPoolCatalog.js';
 import { codexCatalogVersion } from '../../../desktop/src/main/agent-binaries/codexCatalogVersion.js';
@@ -268,6 +268,10 @@ export function createHostProviderConfig(options: { profileDir: string; ownerId:
   };
   const log = createLogger('host-provider-config');
   let listGeneration = 0;
+  let lastSyncedCustomConfigsRef: ReturnType<typeof getActiveCustomProviderConfigs> = null;
+  let lastSyncedCustomConfigsJson: string | null = null;
+  let lastSyncedLocalOverridesRef: ReturnType<typeof getLocalCatalogOverridesSnapshot> | null = null;
+  let lastSyncedLocalOverridesJson: string | null = null;
   const list = async (listOptions: { migrate?: boolean; assertWritable?: () => void } = {}) => {
     check();
     const generation = ++listGeneration;
@@ -277,7 +281,15 @@ export function createHostProviderConfig(options: { profileDir: string; ownerId:
         assertWritable: listOptions.assertWritable ?? captureMigrationGuard(),
       }); check();
       if (generation !== listGeneration) return configs;
-      setCustomProviderConfigs(configs);
+      const serializedConfigs = JSON.stringify(configs);
+      if (
+        getActiveCustomProviderConfigs() !== lastSyncedCustomConfigsRef
+        || serializedConfigs !== lastSyncedCustomConfigsJson
+      ) {
+        setCustomProviderConfigs(configs);
+        lastSyncedCustomConfigsRef = getActiveCustomProviderConfigs();
+        lastSyncedCustomConfigsJson = serializedConfigs;
+      }
       publishSubscriptionPoolProviders({
         readCreatedSubscriptionProvidersIfReadable,
         setSubscriptionPoolProviders,
@@ -292,12 +304,23 @@ export function createHostProviderConfig(options: { profileDir: string; ownerId:
         },
         log,
       });
-      setLocalCatalogOverrides(readModelCatalogOverrides());
+      const localOverrides = readModelCatalogOverrides();
+      const serializedOverrides = JSON.stringify(localOverrides);
+      if (
+        getLocalCatalogOverridesSnapshot() !== lastSyncedLocalOverridesRef
+        || serializedOverrides !== lastSyncedLocalOverridesJson
+      ) {
+        setLocalCatalogOverrides(localOverrides);
+        lastSyncedLocalOverridesRef = getLocalCatalogOverridesSnapshot();
+        lastSyncedLocalOverridesJson = serializedOverrides;
+      }
       return configs;
     } catch (err) {
       check();
       if (generation === listGeneration) {
         setCustomProviders([]);
+        lastSyncedCustomConfigsRef = null;
+        lastSyncedCustomConfigsJson = null;
         log.warn('failed to load custom providers; cleared current owner catalog snapshot', { err: String(err) });
       }
       throw err;
@@ -397,6 +420,10 @@ export function createHostProviderConfig(options: { profileDir: string; ownerId:
     currentViews: () => api.publicViews(options.gatewayConnected?.() ?? false),
     async close() {
       closed = true;
+      lastSyncedCustomConfigsRef = null;
+      lastSyncedCustomConfigsJson = null;
+      lastSyncedLocalOverridesRef = null;
+      lastSyncedLocalOverridesJson = null;
       nativeModelDiscovery.close();
       await Promise.all([subscriptionAccounts.close(), cancelLogins()]);
     },
