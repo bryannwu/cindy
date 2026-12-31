@@ -235,7 +235,7 @@ import { createRemoteProviderAccessStore } from '../../desktop/src/main/maker-ho
 import { createClaudeSubscriptionUsageReader } from '../../desktop/src/main/usage/claudeSubscriptionUsageRefresh.js';
 import { parseClaudeOAuthUsageResponse } from '../../desktop/src/shared/claudeSubscriptionUsage.js';
 import { hasClaudeNativeLogin } from '../../desktop/src/main/maker-host/claude-native-auth.js';
-import { onClaudeCliLoginStatusChange, peekClaudeCliLoginStatus, peekClaudeCliLoginStatusRevision } from '../../desktop/src/main/maker-host/claude-native-cli-status.js';
+import { peekClaudeCliLoginStatus } from '../../desktop/src/main/maker-host/claude-native-cli-status.js';
 import { createXaiSubscriptionUsageReader } from '../../desktop/src/main/usage/xaiSubscriptionUsageRefresh.js';
 import {
   fetchXaiSubscriptionUsageSnapshot,
@@ -330,7 +330,7 @@ import { getHostOrcaPeerCollabSettingsService } from './assembly/orca-peer-colla
 import { createTaskActionConfirmation } from '../../desktop/src/main/maker-ipc/taskActionConfirmation.js';
 import { captureHostSavedTeamsAccountInput, createHostOrcaMcp } from './agent/orca-mcp.js';
 import { admitDispatchedPluginEngineTarget, admitPluginEngineSession } from '../../desktop/src/main/maker-ipc/pluginEngineSessionAdmission.js';
-import { getHostModelAccessStore, onProviderDisableChange, readModelDisableOverrides } from '../../desktop/src/main/maker-host/model-disable-store.js';
+import { onProviderDisableChange, readModelDisableOverrides } from '../../desktop/src/main/maker-host/model-disable-store.js';
 import { readProviderRunLocation } from '../../desktop/src/main/maker-host/provider-run-location-store.js';
 import { listPluginEngineViews, listPluginEngineViewsForAdmission, onPluginEnginesChanged, refreshPluginEngineModelsForAdmission } from '../../desktop/src/main/maker-ipc/pluginEnginesIpc.js';
 import { createHostOrca, type HostOrca } from './agent/orca.js';
@@ -397,7 +397,7 @@ import { createHostAnalyticsPreferenceNotifier, isHostProfileWriteBlocked, wireH
 import { MODEL_ACCESS_STATUS_CHANNEL } from '../../desktop/src/shared/modelAccess.js';
 import { createProviderCatalog } from './agent/providers.mjs';
 import { closeCliProxyBridge } from '../../desktop/src/main/maker-host/cli-proxy-bridge.js';
-import { getActiveCatalog, getActiveCatalogRevision, getActiveCustomProviderConfigs, getXdGatewayModels, isXdGatewayPaymentRequiredRoute, markXdGatewayModelAccessUnknown, setXdGatewayModels } from '../../desktop/src/main/maker-host/active-catalog.js';
+import { getActiveCatalog, getActiveCustomProviderConfigs, getXdGatewayModels, isXdGatewayPaymentRequiredRoute, markXdGatewayModelAccessUnknown, setXdGatewayModels } from '../../desktop/src/main/maker-host/active-catalog.js';
 import { cindyAiAccountName } from '../../desktop/src/shared/cindyAiPresentation.js';
 import { createHostAuxiliaryModels, hostOneshotCredentials } from './agent/auxiliary-models.js';
 import {
@@ -466,7 +466,6 @@ import { toolAutoReviewAction } from '@cindy/maker-core';
 import { GhostGrantConfirmBridge } from '../../desktop/src/main/cindy-brain/ghostGrantConfirmBridge.js';
 import { getGhostCard, listGhostCardsBySession, listTaskPrCards } from '../../desktop/src/main/cindy-brain/cardStoreDb.js';
 import { MAKER_PUSH } from '../../desktop/src/main/maker-ipc/channels.js';
-import { SUBSCRIPTION_ACCOUNTS_CHANGED } from '../../desktop/src/shared/subscriptionAccounts.js';
 import { listActiveSessions, listRunningSessions } from './sessions.mjs';
 import {
   readProfileSettings,
@@ -1566,12 +1565,7 @@ const listProviders = createProviderCatalog({
   applyPricedModels: (models, ownerId, options) => { usagePricing.replaceGatewayModelPricing(models, ownerId, options); },
   trackModelsSync: sync => usagePricing.trackGatewayModelPricingSync(sync),
   isProfileHeld: () => inputQueue.isHeldForDesktop(),
-  resultCacheMs: 2_000,
-  readSnapshotVersion: () => `${getActiveCatalogRevision()}:${peekClaudeCliLoginStatusRevision()}:${remoteProviderAccessStore?.remoteProviderAccessEpoch() ?? 0}`,
 });
-getHostModelAccessStore().onChanged(() => { listProviders.invalidateResultCache(); });
-onProviderDisableChange(() => { listProviders.invalidateResultCache(); });
-onClaudeCliLoginStatusChange(() => { listProviders.invalidateResultCache(); });
 let stopPluginAuthorization: (() => void) | null = null;
 let offRemotePluginSetupChange: (() => void) | null = null;
 let hostSsh: ReturnType<typeof createHostSshRuntime> | null = null;
@@ -1852,7 +1846,6 @@ async function ensureRuntime(
         return work();
       }),
   });
-  remoteProviderAccessStore.onRemoteProviderAccessChanged(() => { listProviders.invalidateResultCache(); });
   const refreshByokCodex = createHostByokCodexRefresher({
     getCodexHostChange: () => agentGraph?.codexCustomProviderHostChange ?? null,
     assertWritable: assertHostIpcWritable,
@@ -3256,17 +3249,6 @@ const projectSearch = assembleProjectSearch({
   logger: hostLog,
 });
 eventHub.subscribe(maintenance.onHostEvent);
-eventHub.subscribe((event: { type?: string; channel?: string }) => {
-  if (
-    event.type === 'provider_changed'
-    || event.channel === MAKER_PUSH.PROVIDER_CHANGED
-    || event.channel === MAKER_PUSH.AUTH_STATE_CHANGED
-    || event.channel === SUBSCRIPTION_ACCOUNTS_CHANGED
-    || event.channel === 'usage:codex-account-auth-ready'
-  ) {
-    listProviders.invalidateResultCache();
-  }
-});
 const cloudGuestBinding = process.platform === 'linux' ? createCloudGuestBinding(() => {
   if (!deviceLink || !hostDeviceIdentity.isRemoteIdentityReady() || !account.authenticated || authClosed || shuttingDown ||
     isAppSessionBoundaryPending() || isHostProfileHeldSync() || accountUser?.membershipKind !== 'org') return null;
@@ -5944,7 +5926,6 @@ async function disposeOwnerRuntimeWithMaintenance(retireMaintenanceHolder: Maint
     byokProjection = null;
     availabilityPolicy = null;
     remoteProviderAccessStore = null;
-    listProviders.invalidateResultCache();
     hostUsageService = null;
     disposeHostUsageRuntime = null;
     offClaudeSessionRouteChange = null;
