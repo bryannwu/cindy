@@ -70,7 +70,7 @@ async function createHostCatalogFixture(context: TestContext) {
     setAnthropicDiscoveredModels([]);
     setXdGatewayModels([]);
     setCustomProviders([]);
-    setLocalCatalogOverrides({ additions: {}, patches: {} });
+    setLocalCatalogOverrides({ version: 1, additions: {}, patches: {} });
     clearCurrentDbClient(client);
     commitVolatileAppSession(previousSession.mode, previousSession.dataOwnerId, true);
     configureHostOwner({ userDataDir: profileDir, ownerId: null });
@@ -208,6 +208,7 @@ test('live active-catalog comparison re-syncs after external mutations, catalog 
   assert.equal(afterReset.providers.some(p => p.id === 'owner-vendor'), true);
 
   setLocalCatalogOverrides({
+    version: 1,
     additions: {},
     patches: {
       'xd:gpt-5': {
@@ -262,9 +263,10 @@ test('account removal, disable, re-login, default source switch, remote toggle, 
   const f = await createHostCatalogFixture(t);
   const gateway = { endpoint: 'https://gateway.example.test', credential: 'key-1' };
 
+  const runLocationOf = (provider: { runLocation?: string } | undefined) => provider?.runLocation;
   const initial = await f.listProviders({ gateway, ownerId: OWNER });
   assert.equal(initial.providers.find(p => p.id === 'anthropic')?.remoteInvocationEnabled, false);
-  assert.equal(initial.providers.find(p => p.id === 'anthropic')?.runLocation, undefined);
+  assert.equal(runLocationOf(initial.providers.find(p => p.id === 'anthropic')), undefined);
 
   await f.remoteAccess.setRemoteProviderInvocationEnabled('anthropic', true);
   const afterRemoteOn = await f.listProviders({ gateway, ownerId: OWNER });
@@ -287,11 +289,11 @@ test('account removal, disable, re-login, default source switch, remote toggle, 
 
   setProviderRunLocation('anthropic', 'remote-device-1');
   const afterSourceSwitch = await f.listProviders({ gateway, ownerId: OWNER });
-  assert.equal(afterSourceSwitch.providers.find(p => p.id === 'anthropic')?.runLocation, 'remote-device-1');
+  assert.equal(runLocationOf(afterSourceSwitch.providers.find(p => p.id === 'anthropic')), 'remote-device-1');
 
   setProviderRunLocation('anthropic', null);
   const afterSourceReset = await f.listProviders({ gateway, ownerId: OWNER });
-  assert.equal(afterSourceReset.providers.find(p => p.id === 'anthropic')?.runLocation, undefined);
+  assert.equal(runLocationOf(afterSourceReset.providers.find(p => p.id === 'anthropic')), undefined);
 
   const subAccountId = `cindy-${createHash('sha256').update(OWNER).digest('hex').slice(0, 12)}-22222222-2222-4222-8222-222222222222`;
   await updatePool('anthropic', pool => ({
@@ -378,7 +380,7 @@ test('different accounts never cross-leak, failures recover immediately, and mid
   let fetchCalls = 0;
   let label = 'v1';
   let pauseFirstRead: (() => void) | null = null;
-  let releaseFirstRead: (() => void) | null = null;
+  const firstReadGate: { release: (() => void) | null } = { release: null };
 
   const catalog = createProviderCatalog({
     readProviders: async (_connected, onByokUnavailable) => {
@@ -390,7 +392,7 @@ test('different accounts never cross-leak, failures recover immediately, and mid
         pauseFirstRead = null;
         const snapshotLabel = label;
         notify();
-        await new Promise<void>(resolve => { releaseFirstRead = resolve; });
+        await new Promise<void>(resolve => { firstReadGate.release = resolve; });
         return [{
           id: 'anthropic',
           name: snapshotLabel,
@@ -436,7 +438,7 @@ test('different accounts never cross-leak, failures recover immediately, and mid
   const resB = await catalog({ gateway: gatewayB, ownerId: 'owner-b', ownerGeneration: 1 });
   assert.equal(resB.providers[0]!.name, 'v1 (owner-b)');
 
-  const sharedPeerProjected = scrubSharedProviderCatalog(resB) as { providers: Record<string, unknown>[] };
+  const sharedPeerProjected = scrubSharedProviderCatalog(resB) as unknown as { providers: Record<string, unknown>[] };
   assert.deepEqual(resB.providers[0]!.subscriptionAccountKeys, ['secret-key-owner-b']);
   assert.equal('subscriptionAccountKeys' in sharedPeerProjected.providers[0]!, false);
 
@@ -474,7 +476,7 @@ test('different accounts never cross-leak, failures recover immediately, and mid
   const arrivedAfterMutation = await catalog({ gateway: gatewayB, ownerId: 'owner-b', ownerGeneration: 1 });
   assert.equal(arrivedAfterMutation.providers[0]!.name, 'after-mutation (owner-b)');
 
-  releaseFirstRead?.();
+  firstReadGate.release?.();
   const finishedBefore = await inFlightBefore;
   assert.equal(finishedBefore.providers[0]!.name, 'before-mutation');
   assert.ok(reads >= 8);
