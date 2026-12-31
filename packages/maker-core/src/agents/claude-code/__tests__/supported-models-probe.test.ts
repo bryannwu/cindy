@@ -116,6 +116,80 @@ describe('ClaudeCodeAgent.refreshLocalModels(主动读取订阅模型清单)', (
     expect(listener).not.toHaveBeenCalled();
   });
 
+  it('把文件令牌经描述符交给 supportedModels 探测子进程，且环境变量与参数不含令牌', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cindy-claude-probe-token-'));
+    try {
+      const token = `sk-ant-oat01-${'F'.repeat(95)}`;
+      await fs.writeFile(path.join(dir, 'cindy-long-lived-token'), `${token}\n`, { mode: 0o600 });
+      const models = [{ value: 'sonnet', displayName: 'Sonnet' }];
+      sdkMock.query.mockReturnValue(fakeQuery(async () => models));
+      const auth: AuthAdapter = {
+        async getState() {
+          return { authenticated: true, authSource: 'oauth' };
+        },
+        async triggerLogin() {
+          return { authenticated: true };
+        },
+        async logout() {},
+        async getAuthEnv() {
+          return { CLAUDE_CONFIG_DIR: dir };
+        },
+      };
+      const agent = new ClaudeCodeAgent({
+        auth,
+        runtimeConfig: {},
+        binaryPath: process.execPath,
+        logger: createNoopLogger(),
+      });
+      const onSupportedModels = vi.fn();
+
+      await expect(agent.refreshLocalModels({ onSupportedModels })).resolves.toBe(true);
+
+      expect(onSupportedModels).toHaveBeenCalledWith(models);
+      const [{ options }] = sdkMock.query.mock.calls[0] as [{
+        options: {
+          env: Record<string, string>;
+          spawnClaudeCodeProcess?: (spawnOptions: {
+            command: string;
+            args: string[];
+            cwd: string;
+            env: Record<string, string>;
+            signal: AbortSignal;
+          }) => ReturnType<typeof import('node:child_process').spawn>;
+        };
+      }];
+      expect(options.env.CLAUDE_CONFIG_DIR).toBe(dir);
+      expect(JSON.stringify(options.env)).not.toContain(token);
+      expect(typeof options.spawnClaudeCodeProcess).toBe('function');
+      const child = options.spawnClaudeCodeProcess!({
+        command: process.execPath,
+        args: ['-e', `
+const fs = require('node:fs');
+const descriptor = process.env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR ?? null;
+let token = '';
+if (descriptor !== null) {
+  const buffer = Buffer.alloc(4096);
+  const length = fs.readSync(Number(descriptor), buffer, 0, buffer.length, 0);
+  token = buffer.subarray(0, length).toString('utf8').trim();
+}
+process.stdout.write(JSON.stringify({ descriptor, token }));
+`],
+        cwd: dir,
+        env: options.env,
+        signal: new AbortController().signal,
+      });
+      const output = await new Promise<string>((resolve, reject) => {
+        let stdout = '';
+        child.stdout?.on('data', chunk => { stdout += String(chunk); });
+        child.once('error', reject);
+        child.once('close', () => resolve(stdout));
+      });
+      expect(JSON.parse(output)).toEqual({ descriptor: '3', token });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('在新建的空目录里启动,结束后删除该目录', async () => {
     setClaudeSupportedModelsListener(vi.fn());
     sdkMock.query.mockReturnValue(fakeQuery(async () => []));
