@@ -44,6 +44,7 @@ import { writeModelImageInputOverride } from '../../../desktop/src/main/maker-ho
 import { createSubscriptionProvider, deleteCreatedSubscriptionProvider } from '../../../desktop/src/main/subscription-accounts/placement.js';
 import { updatePool } from '../../../desktop/src/main/subscription-accounts/store.js';
 import { scrubSharedProviderCatalog } from '@cindy/device-link';
+import type { ProviderView } from '@cindy/model-providers';
 
 const OWNER = 'owner-provider-list-cache';
 
@@ -263,7 +264,7 @@ test('account removal, disable, re-login, default source switch, remote toggle, 
   const f = await createHostCatalogFixture(t);
   const gateway = { endpoint: 'https://gateway.example.test', credential: 'key-1' };
 
-  const runLocationOf = (provider: { runLocation?: string } | undefined) => provider?.runLocation;
+  const runLocationOf = (provider: ProviderView | undefined) => (provider as (ProviderView & { runLocation?: string }) | undefined)?.runLocation;
   const initial = await f.listProviders({ gateway, ownerId: OWNER });
   assert.equal(initial.providers.find(p => p.id === 'anthropic')?.remoteInvocationEnabled, false);
   assert.equal(runLocationOf(initial.providers.find(p => p.id === 'anthropic')), undefined);
