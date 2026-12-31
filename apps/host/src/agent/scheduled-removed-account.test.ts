@@ -246,7 +246,7 @@ async function fixture(context: TestContext) {
     if (named) assert.deepEqual(await runScheduled(), { ok: true, error: null });
     else await writeAccountBindings([`task:${TASK}`], 'anthropic', THIRD, providerId);
   };
-  return { row, say, retry, runScheduled, start, schedule, borrow, remove, selection, modelGroups, turns: () => calls('turn'), launches: () => calls('launch'),
+  return { logDir: root, row, say, retry, runScheduled, start, schedule, borrow, remove, selection, modelGroups, turns: () => calls('turn'), launches: () => calls('launch'),
     bound: () => readAccountBinding(`task:${TASK}`, 'anthropic')?.accountId,
     baseline: async () => parseScheduledModelBaseline((await row()).scheduledModelBaseline),
     pick: (model: string, providerId = 'anthropic') => selection.setModel(TASK, model, providerId, undefined, undefined),
@@ -254,6 +254,32 @@ async function fixture(context: TestContext) {
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+async function waitForRecordedLaunch(f: Fixture, previousCount: number, accountId: string, timeoutMs = 5_000) {
+  const arrived = () => {
+    const current = f.launches();
+    return current.length > previousCount && current.at(-1) === accountId;
+  };
+  if (arrived()) return;
+  await new Promise<void>((resolve, reject) => {
+    const finish = () => {
+      clearTimeout(timer);
+      watcher.close();
+      resolve();
+    };
+    const watcher = fs.watch(f.logDir, () => {
+      if (arrived()) finish();
+    });
+    // real-wait: bounded timeout waiting for async fakeClaude initialize log flush after scheduled switch
+    const timer = setTimeout(() => {
+      watcher.close();
+      reject(new assert.AssertionError({
+        message: `timed out waiting for scheduled launch of ${accountId}; launches=${JSON.stringify(f.launches())}`,
+      }));
+    }, timeoutMs);
+    if (arrived()) finish();
+  });
+}
 
 async function refuses(f: Fixture, text: string) {
   const [turns, launches] = [f.turns(), f.launches()];
@@ -335,7 +361,9 @@ test('a task whose separately added account is gone says so instead of staying o
   assert.deepEqual(await f.runScheduled(), { ok: true, error: null });
   await f.remove(SECOND);
   await deleteCreatedSubscriptionProvider(own);
+  const launchesBeforeThird = f.launches().length;
   await f.schedule(THIRD);
+  await waitForRecordedLaunch(f, launchesBeforeThird, THIRD);
   assert.deepEqual((await f.baseline())?.priorTaskAccounts, { [own]: SECOND }, 'a later run does not take the borrowed account for its own');
 
   await refuses(f, 'back to my own account');
